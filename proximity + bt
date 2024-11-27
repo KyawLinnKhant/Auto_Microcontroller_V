@@ -1,0 +1,155 @@
+#include "mbed.h"
+
+// Define analog pins for proximity sensors
+AnalogIn proxFront(A1);  // Front proximity sensor (Analog input)
+AnalogIn proxLeft(A0);   // Left proximity sensor (Analog input)
+AnalogIn proxRight(A2);  // Right proximity sensor (Analog input)
+
+// Define pins for motor control (L298N IN1, IN2, IN3, IN4)
+DigitalOut motor1In1(D11);   // Left motor forward
+DigitalOut motor1In2(D12);   // Left motor backward
+DigitalOut motor2In3(D13);   // Right motor forward
+DigitalOut motor2In4(D14);   // Right motor backward
+
+PwmOut ena(D10); // Speed control for left motor
+PwmOut enb(D15); // Speed control for right motor
+
+// Define pin for mode switch (push button)
+DigitalIn modeSwitch(PB_5, PullUp); // PullUp ensures default is high (unpressed)
+
+// Bluetooth communication
+Serial bluetooth(PA_9, PA_10); // TX, RX
+
+// Function to read proximity sensor value
+float readProximity(AnalogIn& sensor) {
+    return sensor.read();  // Returns a float between 0.0 and 1.0
+}
+
+// Motor control functions
+void setSpeed(float leftSpeed, float rightSpeed) {
+    ena.write(leftSpeed); // Set speed for left motor (0.0 to 1.0)
+    enb.write(rightSpeed); // Set speed for right motor (0.0 to 1.0)
+}
+
+void stop() {
+    motor1In1 = 0; motor1In2 = 0;
+    motor2In3 = 0; motor2In4 = 0;
+    setSpeed(0.0, 0.0); // Set motor speed to 0
+    wait(1);
+}
+
+void driveForward(float speed = 0.2) {
+    motor1In1 = 1; motor1In2 = 0; // Left motor forward
+    motor2In3 = 0; motor2In4 = 1; // Right motor forward
+    setSpeed(speed, speed); // Adjust speed for both motors
+}
+
+void turnLeft(float speed = 0.2) {
+    motor1In1 = 0; motor1In2 = 0; // Left motor stop
+    motor2In3 = 1; motor2In4 = 0; // Right motor forward
+    setSpeed(0.0, speed); // Only right motor moves
+    wait(0.5);
+    stop();
+}
+
+void turnRight(float speed = 0.2) {
+    motor1In1 = 0; motor1In2 = 1; // Left motor forward
+    motor2In3 = 0; motor2In4 = 0; // Right motor stop
+    setSpeed(speed, 0.0); // Only left motor moves
+    wait(0.5);
+    stop();
+}
+
+void reverse(float speed = 0.2) {
+    motor1In1 = 0; motor1In2 = 1; // Left motor backward
+    motor2In3 = 1; motor2In4 = 0; // Right motor backward
+    setSpeed(speed, speed); // Adjust speed for both motors
+    wait(1.0);
+    stop();
+}
+
+// Bluetooth control functions
+void manualControl(char command) {
+    switch (command) {
+        case 'F': driveForward(); break; // Forward
+        case 'B': reverse(); break;     // Backward
+        case 'L': turnLeft(); break;    // Left
+        case 'R': turnRight(); break;   // Right
+        case 'S': stop(); break;        // Stop
+        default: stop(); break;
+    }
+}
+
+// Enhanced Obstacle Avoidance Logic
+void avoidObstacles(float frontValue, float leftValue, float rightValue, float speed) {
+    float threshold = 0.75; // Obstacle detection threshold
+    float closeThreshold = 0.9; // Closer detection for sharp turns
+
+    if (frontValue < threshold && leftValue < threshold && rightValue < threshold) {
+        driveForward(speed); // Clear path
+    } else if (frontValue >= threshold) {
+        if (leftValue < threshold && rightValue < threshold) {
+            reverse(speed * 0.5);
+            turnRight(speed * 0.5);
+        } else if (leftValue >= threshold && rightValue < threshold) {
+            reverse(speed * 0.5);
+            turnRight(speed * 0.7);
+        } else if (rightValue >= threshold && leftValue < threshold) {
+            reverse(speed * 0.5);
+            turnLeft(speed * 0.7);
+        } else if (leftValue >= closeThreshold && rightValue >= closeThreshold) {
+            reverse(speed * 0.3);
+            wait(0.5);
+            turnRight(speed * 0.5);
+        }
+    } else if (leftValue >= threshold) {
+        turnRight(speed * 0.5);
+    } else if (rightValue >= threshold) {
+        turnLeft(speed * 0.5);
+    } else {
+        driveForward(speed * 0.8); // Slower default movement
+    }
+}
+
+int main() {
+    bool manualMode = false;  // Track manual mode
+    bool lastButtonState = true;
+    bool currentButtonState = true;
+    bool buttonPressed = false;
+
+    float defaultSpeed = 0.3; // Default speed
+
+    while (1) {
+        currentButtonState = modeSwitch.read();
+
+        if (lastButtonState == true && currentButtonState == false) {
+            buttonPressed = true;
+        }
+
+        if (buttonPressed && currentButtonState == true) {
+            manualMode = !manualMode;
+            stop();
+            buttonPressed = false;
+        }
+
+        lastButtonState = currentButtonState;
+
+        if (manualMode) {
+            if (bluetooth.readable()) {
+                char command = bluetooth.getc();
+                manualControl(command);
+            }
+        } else {
+            float frontValue = readProximity(proxFront);
+            float leftValue = readProximity(proxLeft);
+            float rightValue = readProximity(proxRight);
+
+            printf("Front: %.2f | Left: %.2f | Right: %.2f\n", frontValue, leftValue, rightValue);
+            avoidObstacles(frontValue, leftValue, rightValue, defaultSpeed);
+
+            wait(0.1);
+        }
+
+        wait(0.1); // Overall loop delay
+    }
+}

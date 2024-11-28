@@ -1,0 +1,205 @@
+#include "mbed.h"
+#include "ultrasonic.h"
+
+// Define ultrasonic sensors with specified pins
+void frontDistCallback(int distance) { /* Placeholder for processing */ }
+void leftDistCallback(int distance) { /* Placeholder for processing */ }
+void rightDistCallback(int distance) { /* Placeholder for processing */ }
+
+ultrasonic frontSensor(A4, PC_2, 0.05, 0.5, &frontDistCallback);  // Front sensor
+ultrasonic leftSensor(A5, PC_3, 0.05, 0.5, &leftDistCallback);    // Left sensor
+ultrasonic rightSensor(A3, PC_10, 0.05, 0.5, &rightDistCallback); // Right sensor
+
+// Motor control setup
+DigitalOut motor1In1(D11);  // Left motor forward
+DigitalOut motor1In2(D12);  // Left motor backward
+DigitalOut motor2In3(D13);  // Right motor forward
+DigitalOut motor2In4(D14);  // Right motor backward
+PwmOut ena(D10);            // Left motor speed control
+PwmOut enb(D15);            // Right motor speed control
+
+// Mode switch and Bluetooth
+DigitalIn modeSwitch(PB_5, PullUp);  // Mode switch button
+Serial bluetooth(PA_9, PA_10);       // Bluetooth module (TX, RX)
+
+// Variables for distance smoothing
+float globalFrontDistance = 0.0;
+float globalLeftDistance = 0.0;
+float globalRightDistance = 0.0;
+
+// Robotic arm setup
+PwmOut Base(PB_3);       // Base rotation
+PwmOut Shoulder(PB_4);   // Shoulder movement
+PwmOut Elbow(PB_10);     // Elbow movement
+PwmOut Wrist(PA_8);      // Wrist movement
+
+// Function to control servo motors
+void move_servo(PwmOut &servo, float position, float wait_time = 0.5f) {
+    servo.period(0.02f); // Standard 20ms period for SG90 servo
+    servo.write(position); // Set PWM duty cycle
+    wait(wait_time);       // Allow the servo to reach position
+}
+
+// Fetch distance from ultrasonic sensor
+float getDistance(ultrasonic& sensor) {
+    sensor.checkDistance();                // Check sensor updates
+    return sensor.getCurrentDistance() / 1000.0;  // Convert mm to meters
+}
+
+// Distance smoothing function
+float smoothDistance(float newValue, float oldValue, float alpha = 0.7) {
+    return (alpha * oldValue) + ((1 - alpha) * newValue);
+}
+
+// Motor control functions
+void setSpeed(float leftSpeed, float rightSpeed) {
+    ena.write(leftSpeed);  // Set speed for left motor (0.0 to 1.0)
+    enb.write(rightSpeed); // Set speed for right motor (0.0 to 1.0)
+}
+
+void stop() {
+    motor1In1 = 0; motor1In2 = 0;
+    motor2In3 = 0; motor2In4 = 0;
+    setSpeed(0.0, 0.0);  // Stop motors
+    wait(1);
+}
+
+void driveForward(float speed = 0.2) {
+    motor1In1 = 1; motor1In2 = 0;  // Left motor forward
+    motor2In3 = 0; motor2In4 = 1;  // Right motor forward
+    setSpeed(speed, speed);
+}
+
+void turnLeft(float speed = 0.2) {
+    motor1In1 = 0; motor1In2 = 0;  // Left motor stop
+    motor2In3 = 0; motor2In4 = 1;  // Right motor forward
+    setSpeed(0.0, speed);
+    wait(0.5);
+    stop();
+}
+
+void turnRight(float speed = 0.2) {
+    motor1In1 = 1; motor1In2 = 0;  // Left motor forward
+    motor2In3 = 0; motor2In4 = 0;  // Right motor stop
+    setSpeed(speed, 0.0);
+    wait(0.5);
+    stop();
+}
+
+void reverse(float speed = 0.2) {
+    motor1In1 = 0; motor1In2 = 1;  // Left motor backward
+    motor2In3 = 1; motor2In4 = 0;  // Right motor backward
+    setSpeed(speed, speed);
+    wait(1.0);
+    stop();
+}
+
+void avoidObstacles(float frontDist, float leftDist, float rightDist, float speed) {
+    float threshold = 0.20;  // Increase the threshold to 20 cm
+    printf("Front: %.2f | Left: %.2f | Right: %.2f\n", frontDist, leftDist, rightDist);
+
+    if (frontDist > threshold && leftDist > threshold && rightDist > threshold) {
+        // No obstacles, move forward
+        printf("Path clear, moving forward.\n");
+        driveForward(speed*0.5);
+    } else if (frontDist < threshold) {
+        // Obstacle in front, reverse and turn
+        printf("Obstacle detected in front, reversing.\n");
+        reverse(speed*0.7);
+        if (leftDist > rightDist) {
+            printf("Turning left.\n");
+            turnLeft(speed);
+        } else {
+            printf("Turning right.\n");
+            turnRight(speed);
+        }
+    } else if (leftDist < threshold) {
+        // Obstacle on the left, turn right
+        printf("Obstacle on the left, turning right.\n");
+        turnRight(speed);
+    } else if (rightDist < threshold) {
+        // Obstacle on the right, turn left
+        printf("Obstacle on the right, turning left.\n");
+        turnLeft(speed);
+    } else {
+        // Default case, slow forward
+        printf("Default slow forward.\n");
+        driveForward(speed * 0.5);
+    }
+}
+
+int main() {
+    // Start ultrasonic sensor updates
+    frontSensor.startUpdates();
+    leftSensor.startUpdates();
+    rightSensor.startUpdates();
+
+    Timer loopTimer;
+    loopTimer.start();
+
+    bool manualMode = false;
+    bool lastButtonState = true;
+    bool currentButtonState = true;
+    bool buttonPressed = false;
+
+    float defaultSpeed = 0.3;  // Default motor speed
+
+    while (1) {
+        // Check mode switch button
+        currentButtonState = modeSwitch.read();
+        if (lastButtonState == true && currentButtonState == false) {
+            buttonPressed = true;
+        }
+        if (buttonPressed && currentButtonState == true) {
+            manualMode = !manualMode;  // Toggle manual mode
+            stop();
+            buttonPressed = false;
+        }
+        lastButtonState = currentButtonState;
+
+        if (manualMode) {
+            if (bluetooth.readable()) {
+                char command = bluetooth.getc();
+
+                // Robot movement commands
+                if (command == 'F') driveForward(defaultSpeed);
+                else if (command == 'B') reverse(defaultSpeed);
+                else if (command == 'L') turnLeft(defaultSpeed);
+                else if (command == 'R') turnRight(defaultSpeed);
+
+                        // Robotic arm commands
+    
+                else if (command == '1') move_servo(Base, 0.1f);       // Rotate base left
+                else if (command == '2') move_servo(Shoulder, 0.2f);  // Shoulder up
+                else if (command == '3') move_servo(Elbow, 0.3f);     // Elbow bend
+                else if (command == '4') move_servo(Wrist, 0.2f);     // Wrist down
+                else stop();
+            }
+    
+                
+            
+        } else {
+            // Update distances every 50ms
+            if (loopTimer.read_ms() >= 50) {
+                frontSensor.checkDistance();
+                leftSensor.checkDistance();
+                rightSensor.checkDistance();
+
+                // Smooth and fetch distances
+                globalFrontDistance = smoothDistance(getDistance(frontSensor), globalFrontDistance);
+                globalLeftDistance = smoothDistance(getDistance(leftSensor), globalLeftDistance);
+                globalRightDistance = smoothDistance(getDistance(rightSensor), globalRightDistance);
+
+                printf("Front: %.2f m | Left: %.2f m | Right: %.2f m\n", 
+                        globalFrontDistance, globalLeftDistance, globalRightDistance);
+
+                // Perform obstacle avoidance
+                avoidObstacles(globalFrontDistance, globalLeftDistance, globalRightDistance, defaultSpeed);
+
+                loopTimer.reset();  // Reset timer for next interval
+            }
+        }
+
+        wait(0.01);  // Small delay for stability
+    }
+}

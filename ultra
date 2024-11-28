@@ -95,17 +95,26 @@ void reverse(float speed = 0.2) {
 }
 
 void avoidObstacles(float frontDist, float leftDist, float rightDist, float speed) {
-    float threshold = 0.20;  // Increase the threshold to 20 cm
-    printf("Front: %.2f | Left: %.2f | Right: %.2f\n", frontDist, leftDist, rightDist);
+    float normalThreshold = 0.20;   // Normal threshold (20 cm)
+    float criticalThreshold = 0.10; // Critical threshold (10 cm)
 
-    if (frontDist > threshold && leftDist > threshold && rightDist > threshold) {
-        // No obstacles, move forward
-        printf("Path clear, moving forward.\n");
-        driveForward(speed*0.5);
-    } else if (frontDist < threshold) {
-        // Obstacle in front, reverse and turn
-        printf("Obstacle detected in front, reversing.\n");
-        reverse(speed*0.7);
+    // Flags for obstacle detection
+    bool frontNormal = frontDist < normalThreshold;
+    bool leftNormal = leftDist < normalThreshold;
+    bool rightNormal = rightDist < normalThreshold;
+
+    bool frontCritical = frontDist < criticalThreshold;
+    bool leftCritical = leftDist < criticalThreshold;
+    bool rightCritical = rightDist < criticalThreshold;
+
+    // Debugging output
+    printf("Front: %.2f m | Left: %.2f m | Right: %.2f m\n", frontDist, leftDist, rightDist);
+
+    // Determine action based on conditions
+    if (frontCritical || (leftCritical && rightCritical)) {
+        // Severe obstacles: Reverse and turn
+        printf("Critical obstacle detected! Reversing.\n");
+        reverse(speed * 0.7);
         if (leftDist > rightDist) {
             printf("Turning left.\n");
             turnLeft(speed);
@@ -113,18 +122,41 @@ void avoidObstacles(float frontDist, float leftDist, float rightDist, float spee
             printf("Turning right.\n");
             turnRight(speed);
         }
-    } else if (leftDist < threshold) {
-        // Obstacle on the left, turn right
-        printf("Obstacle on the left, turning right.\n");
+    } else if (frontNormal) {
+        // Obstacle in front: Reverse and turn
+        printf("Obstacle detected in front. Reversing.\n");
+        reverse(speed * 0.5);
+        if (leftDist > rightDist) {
+            printf("Turning left.\n");
+            turnLeft(speed);
+        } else {
+            printf("Turning right.\n");
+            turnRight(speed);
+        }
+    } else if (leftCritical) {
+        // Severe obstacle on left: Reverse and turn right
+        printf("Critical obstacle on the left. Reversing and turning right.\n");
+        reverse(speed * 0.7);
         turnRight(speed);
-    } else if (rightDist < threshold) {
-        // Obstacle on the right, turn left
-        printf("Obstacle on the right, turning left.\n");
+    } else if (rightCritical) {
+        // Severe obstacle on right: Reverse and turn left
+        printf("Critical obstacle on the right. Reversing and turning left.\n");
+        reverse(speed * 0.7);
         turnLeft(speed);
+    } else if (leftNormal) {
+        // Obstacle on left: Reverse and turn right
+        printf("Obstacle on the left. Reversing and turning right.\n");
+        reverse(speed * 0.5);
+        turnRight(speed * 0.8);
+    } else if (rightNormal) {
+        // Obstacle on right: Reverse and turn left
+        printf("Obstacle on the right. Reversing and turning left.\n");
+        reverse(speed * 0.5);
+        turnLeft(speed * 0.8);
     } else {
-        // Default case, slow forward
-        printf("Default slow forward.\n");
-        driveForward(speed * 0.5);
+        // Path clear or minor obstacles: Move forward
+        printf("Path clear. Moving forward.\n");
+        driveForward(speed * 0.6);
     }
 }
 

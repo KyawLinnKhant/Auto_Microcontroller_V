@@ -110,21 +110,21 @@ void avoidObstacles(float leftValue, float frontValue, float rightValue, float s
         case 7:  // 021
         case 19: // 201
             printf("Critical on front and normal on right, turning left.\n");
-            reverse(speed*0.8);
+            reverse(speed*0.5);
             turnLeft(speed);
             break;
 
         case 11: // 102
         case 20: // 202
             printf("Critical on left and normal on front, turning right.\n");
-            reverse(speed *0.8);
+            reverse(speed *0.5);
             turnRight(speed);
             break;
 
         case 10: // 101
         case 17: // 201
             printf("Critical on left and normal on right, moving forward cautiously.\n");
-            reverse(speed*0.8);
+            reverse(speed*0.5);
             driveForward(speed * 0.5);
             break;
 
@@ -144,20 +144,20 @@ void avoidObstacles(float leftValue, float frontValue, float rightValue, float s
         // Cases for one normal and two critical
         case 22: // 221
             printf("Critical on left and front, normal on right, turning right.\n");
-            reverse(speed*0.8);
+            reverse(speed*0.5);
             turnRight(speed);
             break;
 
         case 25: // 212
             printf("Critical on front and right, normal on left, turning left.\n");
-            reverse(speed*0.8);
+            reverse(speed*0.5);
             turnLeft(speed);
             break;
 
         // Default case
         default:
             printf("Undefined state, stopping for safety.\n");
-            reverse();
+            reverse(speed*0.5);
             stop();
             break;
     }

@@ -14,6 +14,12 @@ DigitalOut motor2In4(D14);   // Right motor backward
 PwmOut ena(D10); // Speed control for left motor
 PwmOut enb(D15); // Speed control for right motor
 
+// Robotic arm setup
+PwmOut Base(PB_3);       // Base rotation
+PwmOut Shoulder(PB_4);   // Shoulder movement
+PwmOut Elbow(PB_10);     // Elbow movement
+PwmOut Wrist(PA_8);      // Wrist movement
+
 // Define pin for mode switch (push button)
 DigitalIn modeSwitch(PB_5, PullUp); // PullUp ensures default is high (unpressed)
 
@@ -53,7 +59,7 @@ void turnLeft(float speed = 0.2) {
 }
 
 void turnRight(float speed = 0.2) {
-    motor1In1 = 0; motor1In2 = 1; // Left motor forward
+    motor1In1 = 1; motor1In2 = 0; // Left motor forward
     motor2In3 = 0; motor2In4 = 0; // Right motor stop
     setSpeed(speed, 0.0); // Only left motor moves
     wait(0.5);
@@ -68,48 +74,95 @@ void reverse(float speed = 0.2) {
     stop();
 }
 
-// Bluetooth control functions
-void manualControl(char command) {
-    switch (command) {
-        case 'F': driveForward(); break; // Forward
-        case 'B': reverse(); break;     // Backward
-        case 'L': turnLeft(); break;    // Left
-        case 'R': turnRight(); break;   // Right
-        case 'S': stop(); break;        // Stop
-        default: stop(); break;
+// Function to control servo motors
+void move_servo(PwmOut &servo, float position, float wait_time = 0.5f) {
+    servo.period(0.02f); // Standard 20ms period for SG90 servo
+    servo.write(position); // Set PWM duty cycle
+    wait(wait_time);       // Allow the servo to reach position
+}
+
+
+void avoidObstacles(float leftValue, float frontValue, float rightValue, float speed) {
+    float normalThreshold = 0.6;  // Normal obstacle detection threshold
+    float criticalThreshold = 0.9; // Critical obstacle detection threshold
+
+    // Determine sensor states (0 = clear, 1 = normal, 2 = critical)
+    int leftState = (leftValue >= criticalThreshold) ? 2 : (leftValue >= normalThreshold ? 1 : 0);
+    int frontState = (frontValue >= criticalThreshold) ? 2 : (frontValue >= normalThreshold ? 1 : 0);
+    int rightState = (rightValue >= criticalThreshold) ? 2 : (rightValue >= normalThreshold ? 1 : 0);
+
+    // Combine states into a single code (3-digit ternary number)
+    int state = (leftState * 9) + (frontState * 3) + rightState;
+
+    switch (state) {
+        // Cases for no thresholds met (all clear)
+        case 0:  // 000
+        case 3:  // 010
+        case 9:  // 100
+        case 12: // 110
+        case 18: // 200
+        case 21: // 210
+            printf("Path clear, moving forward.\n");
+            driveForward(speed*0.6);
+            break;
+
+        // Cases for one critical and one normal threshold
+        case 7:  // 021
+        case 19: // 201
+            printf("Critical on front and normal on right, turning left.\n");
+            reverse(speed*0.8);
+            turnLeft(speed);
+            break;
+
+        case 11: // 102
+        case 20: // 202
+            printf("Critical on left and normal on front, turning right.\n");
+            reverse(speed *0.8);
+            turnRight(speed);
+            break;
+
+        case 10: // 101
+        case 17: // 201
+            printf("Critical on left and normal on right, moving forward cautiously.\n");
+            reverse(speed*0.8);
+            driveForward(speed * 0.5);
+            break;
+
+        // Cases for all critical
+        case 26: // 222
+            printf("All directions critical, reversing and turning.\n");
+            reverse(speed * 0.5);
+            if (leftValue < rightValue) {
+                printf("Reversing and turning left.\n");
+                turnLeft(speed);
+            } else {
+                printf("Reversing and turning right.\n");
+                turnRight(speed);
+            }
+            break;
+
+        // Cases for one normal and two critical
+        case 22: // 221
+            printf("Critical on left and front, normal on right, turning right.\n");
+            reverse(speed*0.8);
+            turnRight(speed);
+            break;
+
+        case 25: // 212
+            printf("Critical on front and right, normal on left, turning left.\n");
+            reverse(speed*0.8);
+            turnLeft(speed);
+            break;
+
+        // Default case
+        default:
+            printf("Undefined state, stopping for safety.\n");
+            reverse();
+            stop();
+            break;
     }
 }
 
-// Enhanced Obstacle Avoidance Logic
-void avoidObstacles(float frontValue, float leftValue, float rightValue, float speed) {
-    float threshold = 0.75; // Obstacle detection threshold
-    float closeThreshold = 0.9; // Closer detection for sharp turns
-
-    if (frontValue < threshold && leftValue < threshold && rightValue < threshold) {
-        driveForward(speed); // Clear path
-    } else if (frontValue >= threshold) {
-        if (leftValue < threshold && rightValue < threshold) {
-            reverse(speed * 0.5);
-            turnRight(speed * 0.5);
-        } else if (leftValue >= threshold && rightValue < threshold) {
-            reverse(speed * 0.5);
-            turnRight(speed * 0.7);
-        } else if (rightValue >= threshold && leftValue < threshold) {
-            reverse(speed * 0.5);
-            turnLeft(speed * 0.7);
-        } else if (leftValue >= closeThreshold && rightValue >= closeThreshold) {
-            reverse(speed * 0.3);
-            wait(0.5);
-            turnRight(speed * 0.5);
-        }
-    } else if (leftValue >= threshold) {
-        turnRight(speed * 0.5);
-    } else if (rightValue >= threshold) {
-        turnLeft(speed * 0.5);
-    } else {
-        driveForward(speed * 0.8); // Slower default movement
-    }
-}
 
 int main() {
     bool manualMode = false;  // Track manual mode
@@ -137,8 +190,22 @@ int main() {
         if (manualMode) {
             if (bluetooth.readable()) {
                 char command = bluetooth.getc();
-                manualControl(command);
+
+                // Robot movement commands
+                if (command == 'F') driveForward(defaultSpeed);
+                else if (command == 'B') reverse(defaultSpeed);
+                else if (command == 'L') turnLeft(defaultSpeed);
+                else if (command == 'R') turnRight(defaultSpeed);
+
+                        // Robotic arm commands
+    
+                else if (command == '1') move_servo(Base, 0.1f);       // Rotate base left
+                else if (command == '2') move_servo(Shoulder, 0.2f);  // Shoulder up
+                else if (command == '3') move_servo(Elbow, 0.3f);     // Elbow bend
+                else if (command == '4') move_servo(Wrist, 0.2f);     // Wrist down
+                else stop();
             }
+    
         } else {
             float frontValue = readProximity(proxFront);
             float leftValue = readProximity(proxLeft);
